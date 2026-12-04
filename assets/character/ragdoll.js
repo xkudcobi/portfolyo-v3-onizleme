@@ -1,5 +1,6 @@
 import { joints, jointDistance, parts, size, spriteUrl } from "./rig.js";
 import { createScatter } from "./scatter.js";
+import { createRagdollTouchSurface } from "./ragdoll-touch.js";
 
 const svgNamespace = "http://www.w3.org/2000/svg";
 const frameDuration = 1000 / 60;
@@ -64,6 +65,10 @@ export async function createRagdoll(stage) {
   });
   surface.replaceChildren(...drawings.map(({ image }) => image));
   const head = drawings.find(({ name }) => name === "head").image;
+  const touch = createRagdollTouchSurface(stage, drawings.map(({ from, to, image }) => ({
+    a: from, b: to, radius: Math.min(145, Number(image.getAttribute("width")) / 2),
+  })), beginDrag);
+  touch.enabled = false;
 
   let points = {};
   let width = 0;
@@ -99,6 +104,8 @@ export async function createRagdoll(stage) {
       const stretch = Math.hypot(dx, dy) / length;
       image.setAttribute("transform", `translate(${a.x} ${a.y}) rotate(${turn}) scale(${stretch}) translate(${-anchorFrom[0]} ${-anchorFrom[1]})`);
     }
+    touch.enabled = !motion.matches;
+    if (!motion.matches) touch.update(points, scale);
   }
 
   function place(animate) {
@@ -204,7 +211,7 @@ export async function createRagdoll(stage) {
     if (!drag || (event && event.pointerId !== drag.id)) return;
     const { id, point, vx, vy, time } = drag;
     drag = undefined;
-    if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+    if (stage.hasPointerCapture(id)) stage.releasePointerCapture(id);
     const moving = event?.type === "pointerup" && performance.now() - time < 85;
     point.oldX = moving ? point.x - vx : point.x;
     point.oldY = moving ? point.y - vy : point.y;
@@ -232,8 +239,9 @@ export async function createRagdoll(stage) {
     }
   }
 
-  surface.addEventListener("pointerdown", (event) => {
-    const part = drawings[Number(event.target.dataset.part)];
+  function beginDrag(event) {
+    const { part: index, ragdollPointA, ragdollPointB } = event.target.dataset;
+    const part = ragdollPointA ? { from: ragdollPointA, to: ragdollPointB } : drawings[Number(index)];
     if (!part || drag || !event.isPrimary || event.button !== 0 || motion.matches) return;
     const rect = surface.getBoundingClientRect();
     const x = event.clientX - rect.left;
@@ -243,13 +251,15 @@ export async function createRagdoll(stage) {
     const point = Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b;
     drag = { id: event.pointerId, point, dx: point.x - x, dy: point.y - y, vx: 0, vy: 0, time: performance.now() };
     event.preventDefault();
-    surface.setPointerCapture(event.pointerId);
+    stage.setPointerCapture(event.pointerId);
     quietFrames = 0;
     stage.classList.add("is-grabbing");
     wake();
-  });
+  }
 
-  surface.addEventListener("pointermove", (event) => {
+  surface.addEventListener("pointerdown", beginDrag);
+
+  stage.addEventListener("pointermove", (event) => {
     if (!drag || drag.id !== event.pointerId) return;
     const rect = surface.getBoundingClientRect();
     const x = clamp(event.clientX - rect.left + drag.dx, 10, width - 10);
@@ -263,9 +273,9 @@ export async function createRagdoll(stage) {
     drag.time = now;
   });
 
-  surface.addEventListener("pointerup", finishDrag);
-  surface.addEventListener("pointercancel", finishDrag);
-  surface.addEventListener("lostpointercapture", finishDrag);
+  stage.addEventListener("pointerup", finishDrag);
+  stage.addEventListener("pointercancel", finishDrag);
+  stage.addEventListener("lostpointercapture", finishDrag);
   window.addEventListener("blur", () => finishDrag());
   window.addEventListener("resize", () => {
     if (stage.hidden) return;
@@ -289,6 +299,8 @@ export async function createRagdoll(stage) {
     if (!stage.hidden && motion.matches) {
       stop();
       place(false);
+      paint(performance.now());
+    } else if (!stage.hidden) {
       paint(performance.now());
     }
   });

@@ -423,9 +423,17 @@ main .cta.text-box {
     overflow-wrap: anywhere;
 }
 
-.archive-list-el:hover .archive-list-image-box,
-.archive-list-el:focus-visible .archive-list-image-box {
-    opacity: 1;
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
+    .archive-list-el:hover .archive-list-image-box,
+    .archive-list-el:focus-visible .archive-list-image-box {
+        opacity: 1;
+    }
+}
+
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
+    .archive-list-image-box {
+        display: none;
+    }
 }
 
 .archive-list-el:hover::after,

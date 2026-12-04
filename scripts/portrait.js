@@ -1,7 +1,7 @@
 /******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
-/***/ 37:
+/***/ 685:
 /***/ ((__unused_webpack_module, __webpack_exports__, __webpack_require__) => {
 
 "use strict";
@@ -208,7 +208,51 @@ function createScatter(stage) {
   return { capture, collide, paint, reset, step };
 }
 
+;// ./assets/character/ragdoll-touch.js
+// Only the character catches touch gestures. Empty canvas space keeps native scroll.
+function createRagdollTouchSurface(container, segments, down) {
+  const coarse = matchMedia('(any-pointer: coarse)');
+  const surface = document.createElement('div');
+  surface.className = 'ragdoll-touch-surface';
+  surface.setAttribute('aria-hidden', 'true');
+  surface.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:3';
+  const targets = segments.map(({a,b,name}) => {
+    const target = document.createElement('div');
+    target.dataset.ragdollPointA = a;
+    target.dataset.ragdollPointB = b;
+    if (name) target.dataset.ragdollPart = name;
+    // HTML hit areas give Safari touch-action before finger contact. Padding
+    // belongs to the grab target too, rather than failing a second pixel test.
+    target.style.cssText = 'position:absolute;left:0;top:0;border-radius:999px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none';
+    surface.append(target);
+    return target;
+  });
+  const inputChange = () => targets.forEach(target => { target.style.pointerEvents = coarse.matches ? 'auto' : 'none'; });
+  inputChange();
+  coarse.addEventListener('change', inputChange);
+  surface.addEventListener('pointerdown', down, { passive: false });
+  container.append(surface);
+  return {
+    update(points, scale, cameraX = 0, cameraY = 0) {
+      segments.forEach(({a,b,radius}, index) => {
+        const start = points[a], end = points[b];
+        const target = targets[index];
+        const padding = Math.max(22, radius*scale + 8);
+        const length = Math.hypot(end.x-start.x, end.y-start.y);
+        target.style.width = `${length + padding*2}px`;
+        target.style.height = `${padding*2}px`;
+        target.style.transform = `translate(${(start.x+end.x)/2-cameraX}px,${(start.y+end.y)/2-cameraY}px) translate(-50%,-50%) rotate(${Math.atan2(end.y-start.y,end.x-start.x)}rad)`;
+      });
+    },
+    set enabled(value) { surface.style.display = value ? '' : 'none'; },
+    destroy() { coarse.removeEventListener('change', inputChange); surface.removeEventListener('pointerdown', down); surface.remove(); },
+  };
+}
+
+
+
 ;// ./assets/character/ragdoll.js
+
 
 
 
@@ -275,6 +319,10 @@ async function createRagdoll(stage) {
   });
   surface.replaceChildren(...drawings.map(({ image }) => image));
   const head = drawings.find(({ name }) => name === "head").image;
+  const touch = createRagdollTouchSurface(stage, drawings.map(({ from, to, image }) => ({
+    a: from, b: to, radius: Math.min(145, Number(image.getAttribute("width")) / 2),
+  })), beginDrag);
+  touch.enabled = false;
 
   let points = {};
   let width = 0;
@@ -310,6 +358,8 @@ async function createRagdoll(stage) {
       const stretch = Math.hypot(dx, dy) / length;
       image.setAttribute("transform", `translate(${a.x} ${a.y}) rotate(${turn}) scale(${stretch}) translate(${-anchorFrom[0]} ${-anchorFrom[1]})`);
     }
+    touch.enabled = !motion.matches;
+    if (!motion.matches) touch.update(points, scale);
   }
 
   function place(animate) {
@@ -415,7 +465,7 @@ async function createRagdoll(stage) {
     if (!drag || (event && event.pointerId !== drag.id)) return;
     const { id, point, vx, vy, time } = drag;
     drag = undefined;
-    if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
+    if (stage.hasPointerCapture(id)) stage.releasePointerCapture(id);
     const moving = event?.type === "pointerup" && performance.now() - time < 85;
     point.oldX = moving ? point.x - vx : point.x;
     point.oldY = moving ? point.y - vy : point.y;
@@ -443,8 +493,9 @@ async function createRagdoll(stage) {
     }
   }
 
-  surface.addEventListener("pointerdown", (event) => {
-    const part = drawings[Number(event.target.dataset.part)];
+  function beginDrag(event) {
+    const { part: index, ragdollPointA, ragdollPointB } = event.target.dataset;
+    const part = ragdollPointA ? { from: ragdollPointA, to: ragdollPointB } : drawings[Number(index)];
     if (!part || drag || !event.isPrimary || event.button !== 0 || motion.matches) return;
     const rect = surface.getBoundingClientRect();
     const x = event.clientX - rect.left;
@@ -454,13 +505,15 @@ async function createRagdoll(stage) {
     const point = Math.hypot(a.x - x, a.y - y) < Math.hypot(b.x - x, b.y - y) ? a : b;
     drag = { id: event.pointerId, point, dx: point.x - x, dy: point.y - y, vx: 0, vy: 0, time: performance.now() };
     event.preventDefault();
-    surface.setPointerCapture(event.pointerId);
+    stage.setPointerCapture(event.pointerId);
     quietFrames = 0;
     stage.classList.add("is-grabbing");
     wake();
-  });
+  }
 
-  surface.addEventListener("pointermove", (event) => {
+  surface.addEventListener("pointerdown", beginDrag);
+
+  stage.addEventListener("pointermove", (event) => {
     if (!drag || drag.id !== event.pointerId) return;
     const rect = surface.getBoundingClientRect();
     const x = clamp(event.clientX - rect.left + drag.dx, 10, width - 10);
@@ -474,9 +527,9 @@ async function createRagdoll(stage) {
     drag.time = now;
   });
 
-  surface.addEventListener("pointerup", finishDrag);
-  surface.addEventListener("pointercancel", finishDrag);
-  surface.addEventListener("lostpointercapture", finishDrag);
+  stage.addEventListener("pointerup", finishDrag);
+  stage.addEventListener("pointercancel", finishDrag);
+  stage.addEventListener("lostpointercapture", finishDrag);
   window.addEventListener("blur", () => finishDrag());
   window.addEventListener("resize", () => {
     if (stage.hidden) return;
@@ -500,6 +553,8 @@ async function createRagdoll(stage) {
     if (!stage.hidden && motion.matches) {
       stop();
       place(false);
+      paint(performance.now());
+    } else if (!stage.hidden) {
       paint(performance.now());
     }
   });
@@ -623,7 +678,7 @@ function hideHint() {
 }
 
 function preparePuppet() {
-  loadingPuppet ??= Promise.resolve(/* import() eager */).then(__webpack_require__.bind(__webpack_require__, 37))
+  loadingPuppet ??= Promise.resolve(/* import() eager */).then(__webpack_require__.bind(__webpack_require__, 685))
     .then(({ createRagdoll }) => createRagdoll(stage))
     .then((instance) => {
       puppet = instance;
